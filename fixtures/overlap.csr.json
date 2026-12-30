@@ -1,0 +1,1 @@
+{"registers":[{"name":"BROKEN","offset":"0x10","width":32,"fields":[{"name":"first","msb":7,"lsb":0},{"name":"second","msb":10,"lsb":7},{"name":"outside","msb":33,"lsb":31}]}]}

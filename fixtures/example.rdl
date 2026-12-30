@@ -1,0 +1,13 @@
+addrmap demo {
+  reg {
+    regwidth = 32;
+    desc = "Control register";
+    field { sw = rw; reset = 0; desc = "Enable"; } enable[0:0];
+    field { sw = r; } status[7:4];
+  } control @ 0x0;
+  reg {
+    regwidth = 64;
+    field { sw = rw; onwrite = woclr; } pending[63:32];
+    field { sw = r; onread = rclr; } count[31:0];
+  } events @ 0x8;
+};

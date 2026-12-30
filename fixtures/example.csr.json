@@ -1,0 +1,1 @@
+{"registers":[{"name":"CONTROL","offset":"0x0","width":32,"reset":"0x0","description":"Control register","fields":[{"name":"enable","msb":0,"lsb":0,"access":"RW","reset":"0"}]},{"name":"EVENTS","offset":"0x8","width":64,"fields":[{"name":"pending","msb":63,"lsb":32,"access":"W1C"},{"name":"count","msb":31,"lsb":0,"access":"RC"}]}]}

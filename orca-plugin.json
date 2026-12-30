@@ -1,0 +1,28 @@
+{
+  "manifestVersion": 2,
+  "id": "csr-rdl-viewer",
+  "name": "CSR RDL Viewer",
+  "version": "0.1.0",
+  "description": "Offline register map viewer for SystemRDL and CSR JSON.",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "sandboxed-ui",
+  "pluginApi": 1,
+  "contributes": {
+    "customEditors": [
+      {
+        "id": "csr-rdl-viewer",
+        "title": "CSR RDL Viewer",
+        "extensions": [
+          ".rdl",
+          ".csr.json"
+        ],
+        "entry": "editor/main.ts",
+        "frame": "isolated"
+      }
+    ]
+  },
+  "repository": "https://github.com/EDATECHPAPA/orca-csr-rdl-viewer",
+  "license": "MIT"
+}

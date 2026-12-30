@@ -1,0 +1,24 @@
+import { start } from './sync'
+import { parse } from './parser'
+const style = document.createElement('style')
+style.textContent = `body{margin:0;padding:24px;font:14px system-ui;color:var(--orca-foreground);background:var(--orca-background)}h1{margin:0 0 8px}input{padding:9px;width:min(420px,90%);background:transparent;color:inherit;border:1px solid #888;border-radius:5px}table{border-collapse:collapse;width:100%;margin:16px 0}td,th{text-align:left;border-bottom:1px solid #8886;padding:8px}button{color:inherit;background:transparent;border:0;text-decoration:underline;cursor:pointer}.banner,.bad{background:#b4231840;border:1px solid #e05252}.banner{padding:10px;margin:10px 0;border-radius:4px}.layout{display:grid;grid-template-columns:repeat(16, minmax(28px, 1fr));gap:3px;margin:12px 0;max-width:900px}.bit{border:1px solid #8888;padding:5px;min-width:22px;text-align:center;font-size:11px}.field{background:#4185c64a}.bit.bad{background:#b42318aa;border-color:#e05252}tr.selected{background:#4185c633}.badge{display:inline-block;border:1px solid #888;border-radius:4px;padding:2px 5px;margin-right:5px}small{opacity:.8}.details{margin-top:24px}`
+document.head.append(style)
+const title = document.createElement('h1'); title.textContent = 'Register map'
+const search = document.createElement('input'); search.placeholder = 'Filter registers or fields'; search.setAttribute('aria-label','Filter registers or fields')
+const content = document.createElement('main'); document.body.append(title, search, content)
+const doc = await start(); let selected = -1; let text = doc.value; let result = parse(text)
+function render() {
+  const hadButtonFocus = document.activeElement instanceof HTMLButtonElement; content.replaceChildren()
+  for (const d of result.diagnostics.slice(0,50)) { const banner = document.createElement('div'); banner.className = 'banner'; banner.textContent = `${d.register ? d.register + ': ' : ''}${d.message}`; content.append(banner) }
+  if (result.diagnostics.length > 50) { const banner=document.createElement('div'); banner.className='banner'; banner.textContent=`+${result.diagnostics.length-50} more diagnostics…`; content.append(banner) }
+  const query = search.value.toLowerCase(); const regs = result.registers.map((r, index) => ({r, index})).filter(({r}) => `${r.name} ${r.offset} ${r.reset} ${r.description} ${r.fields.map(f => `${f.name} ${f.access} ${f.description}`).join(' ')}`.toLowerCase().includes(query))
+  const current = regs.find(x=>x.index===selected) || regs[0]
+  const table = document.createElement('table'); const head = document.createElement('tr'); for (const x of ['Register','Offset','Width','Reset','Description']) { const th = document.createElement('th'); th.textContent=x; head.append(th) } table.append(head)
+  for (const {r, index} of regs) { const row = document.createElement('tr'); if (index === current?.index) row.className='selected'; const cell = document.createElement('td'); const button = document.createElement('button'); button.textContent=r.name; button.onclick=()=>{selected=index;render()}; cell.append(button); row.append(cell); for (const x of [r.offset,`${r.width} bit`,r.reset,r.description]) { const td=document.createElement('td'); td.textContent=x;row.append(td) } table.append(row); if (hadButtonFocus && index === selected) queueMicrotask(() => button.focus()) } content.append(table)
+  const r = current?.r; if (!r) { const p=document.createElement('p');p.textContent='No matching registers.';content.append(p);return }
+  const section=document.createElement('section');section.className='details';const h=document.createElement('h2');h.textContent=r.name;section.append(h)
+  const layout=document.createElement('div');layout.className='layout'; layout.setAttribute('aria-label',`${r.width}-bit layout`)
+  for (let bit=Math.min(r.width,64)-1;bit>=0;bit--) { const fs=r.fields.filter(f=>f.lsb<=bit && f.msb>=bit); const box=document.createElement('div');box.className='bit'+(fs.length?' field':'')+(fs.some(f=>result.diagnostics.some(d=>d.registerIndex===current?.index && d.fields.includes(f.name)))?' bad':''); box.textContent=String(bit);box.title=fs.map(f=>f.name).join(', ') || 'Reserved';layout.append(box) } section.append(layout)
+  for (const f of r.fields) { const p=document.createElement('p'); if(result.diagnostics.some(d=>d.registerIndex===current?.index && d.fields.includes(f.name))) p.className='bad'; const badge=document.createElement('span');badge.className='badge';badge.textContent=f.access;p.append(badge,document.createTextNode(`${f.name} [${f.msb}:${f.lsb}]${f.flags?.length ? ' · ' + f.flags.join(', ') : ''} · reset ${f.reset}${f.description?' · '+f.description:''}`));section.append(p) } content.append(section)
+}
+search.oninput=render;doc.onReplace(value=>{if (value !== text) { text=value; result=parse(text); render() }});render()
