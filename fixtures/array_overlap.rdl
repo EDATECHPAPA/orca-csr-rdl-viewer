@@ -1,0 +1,11 @@
+// Invalid parameterized/array RDL fixture for diagnostic testing.
+reg packed_r #(longint unsigned W = 32) {
+  regwidth = W;
+  field { sw = rw; } ok[W - 1 : 0];
+  field { sw = r; } overflow[W + 3 : W];
+};
+
+addrmap broken_arrays {
+  // 32-bit registers with a 2-byte stride: misaligned and overlapping addresses.
+  packed_r #(.W(32)) tight[2] @ 0x0 += 0x2;
+};

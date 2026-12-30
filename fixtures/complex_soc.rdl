@@ -1,0 +1,53 @@
+// Complex parameterized SoC register map fixture for v0.2 verification.
+enum dma_mode_e {
+  IDLE = 0 { desc = "Channel idle"; };
+  LINEAR = 1 { desc = "Linear burst"; };
+  SCATTER = 2 { desc = "Scatter-gather"; };
+};
+
+field status_flag_f #(longint unsigned W = 1) {
+  fieldwidth = W;
+  sw = r;
+  reset = 0;
+};
+
+reg chan_ctrl_r #(longint unsigned DATA_W = 32, longint unsigned DEPTH = 16, boolean HAS_ERR = true) {
+  regwidth = DATA_W;
+  desc = "DMA channel control";
+  field { sw = rw; reset = 1'b0; desc = "Channel enable"; } enable[0:0];
+  field { sw = rw; encode = dma_mode_e; reset = 2'h0; } mode[2:1];
+  field { sw = rw; reset = 0; desc = "Burst log2 depth"; } burst_idx[$clog2(DEPTH) + 3 : 4];
+  status_flag_f #(.W(4)) fifo_level;
+  field { sw = r; woclr; intr; ispresent = HAS_ERR; desc = "Error interrupt"; } err_intr[DATA_W - 1 : DATA_W - 1];
+};
+
+regfile dma_channel_rf #(longint unsigned DATA_W = 32, longint unsigned N_DESC = 2) {
+  default regwidth = DATA_W;
+  default sw = rw;
+  chan_ctrl_r #(.DATA_W(DATA_W), .DEPTH(16), .HAS_ERR(true)) ctrl @ 0x0;
+  reg {
+    regwidth = DATA_W;
+    desc = "Descriptor ring entry";
+    field { sw = rw; reset = 0; } addr[DATA_W - 1 : 0];
+  } desc_ring[N_DESC] @ 0x8 += (DATA_W / 8);
+};
+
+addrmap dma_subsys #(longint unsigned NUM_CH = 2, longint unsigned CH_STRIDE = 0x40) {
+  reg {
+    desc = "Subsystem ID";
+    field { sw = r; } major[15:8] = 8'h02;
+    field { sw = r; } minor[7:0] = 8'h00;
+  } version @ 0x0;
+  dma_channel_rf #(.DATA_W(32), .N_DESC(2)) ch[NUM_CH] @ 0x40 += CH_STRIDE;
+  ch[1].ctrl->desc = "High-priority DMA channel control";
+};
+
+addrmap soc_top #(longint unsigned DMA_BASE = 0x1000, longint unsigned MATRIX_ROWS = 2, longint unsigned MATRIX_COLS = 2) {
+  dma_subsys #(.NUM_CH(2), .CH_STRIDE(0x40)) dma @ DMA_BASE;
+  regfile {
+    default regwidth = 32;
+    reg {
+      field { sw = rw; reset = 0; } coeff[31:0];
+    } tile[MATRIX_ROWS][MATRIX_COLS] @ 0x0;
+  } accel @ (DMA_BASE + 0x200);
+};

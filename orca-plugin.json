@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "csr-rdl-viewer",
   "name": "CSR RDL Viewer",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Offline register map viewer for SystemRDL and CSR JSON.",
   "engines": {
     "orca": ">=1.4.248"
@@ -18,6 +18,10 @@
           ".rdl",
           ".csr.json"
         ],
+        "filenames": [
+          "csr.json"
+        ],
+        "priority": "default",
         "entry": "editor/main.ts",
         "frame": "isolated"
       }

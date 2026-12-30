@@ -1,0 +1,46 @@
+name: Validate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install TypeScript toolchain outside workspace
+        run: |
+          mkdir -p /tmp/ci-tools
+          npm --prefix /tmp/ci-tools install --no-save typescript@5 @types/node@22
+
+      - name: Validate manifest and prepare type shims
+        run: node .github/scripts/ci-check.mjs
+
+      - name: TypeScript typecheck
+        run: /tmp/ci-tools/node_modules/.bin/tsc --noEmit --typeRoots ./.orca/types,/tmp/ci-tools/node_modules/@types --types node,orca-frame,orca-testing
+
+      - name: Run unit tests
+        env:
+          CI_TS_DIR: /tmp/ci-tools
+        run: node --import ./.github/scripts/orca-testing-loader.mjs --test editor/*.test.ts
+
+      - name: Run Orca plugin CLI checks (when available)
+        run: |
+          if command -v orca >/dev/null 2>&1; then
+            orca plugin validate . --json
+            orca plugin check . --json
+            orca plugin test . --json
+          else
+            echo "orca CLI not installed on runner; TypeScript, manifest, and unit tests completed."
+          fi
