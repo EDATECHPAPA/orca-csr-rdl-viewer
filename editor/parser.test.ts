@@ -361,3 +361,45 @@ test('parses repository fixtures cleanly and flags invalid fixtures accurately',
   assert.ok(codes.has('misaligned-offset'))
   assert.ok(codes.has('address-overlap'))
 })
+
+test('packs implicit registers in container arrays and reports actual overlaps', () => {
+  const source = (stride: string) => `addrmap top {
+    regfile { reg {} a @ 0x0; reg {} b; } bank[2] @ 0x100 ${stride};
+  };`
+  const packed = parse(source(''))
+  assert.deepEqual(packed.registers.map(r => [r.name, r.offset]), [
+    ['bank[0].a', '0x100'], ['bank[0].b', '0x104'],
+    ['bank[1].a', '0x108'], ['bank[1].b', '0x10c']
+  ])
+  assert.equal(packed.diagnostics.filter(d => d.code === 'address-overlap').length, 0)
+  assert.ok(parse(source('+= 4')).diagnostics.some(d => d.code === 'address-overlap'))
+})
+
+test('short circuits ternary and logical expressions while validating syntax', () => {
+  const r = parse(`addrmap top { reg {
+    field { reset = 1 ? 1 : (1 / 0); } a[0:0];
+    field { reset = 0 && (1 / 0); } b[1:1];
+    field { reset = 1 || (1 / 0); } c[2:2];
+    field { reset = 0 ? (1 / 0) : (1 ? 1 : 1 / 0); } d[3:3];
+  } r @ 0; };`)
+  assert.deepEqual(r.registers[0].fields.map(f => f.reset), ['1', '0', '1', '1'])
+  assert.match(parse('addrmap top { reg { field { reset = 1 && (1 / 0); } a[0:0]; } r; };').diagnostics[0].message, /Division by zero/)
+  assert.equal(parse('addrmap top { reg { field { reset = 1 ? 1 : (1 + ); } a[0:0]; } r; };').diagnostics[0].code, 'parse-error')
+})
+
+test('aligns implicit nested containers and rounds array element spans', () => {
+  const r = parse(`addrmap top {
+    regfile {
+      reg {} first @ 0;
+      regfile { reg { regwidth = 64; } wide; reg {} last; } nested;
+      reg {} after;
+    } bank[2] @ 0x100;
+  };`)
+  assert.deepEqual(r.registers.map(reg => [reg.name, reg.offset]), [
+    ['bank[0].first', '0x100'], ['bank[0].nested.wide', '0x108'],
+    ['bank[0].nested.last', '0x110'], ['bank[0].after', '0x118'],
+    ['bank[1].first', '0x120'], ['bank[1].nested.wide', '0x128'],
+    ['bank[1].nested.last', '0x130'], ['bank[1].after', '0x138']
+  ])
+  assert.deepEqual(r.diagnostics, [])
+})
