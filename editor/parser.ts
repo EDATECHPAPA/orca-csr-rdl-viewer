@@ -215,6 +215,13 @@ function evalExpr(src: string, env: ParamEnv): ExprValue {
   const toks = tokenizeExpr(src)
   if (!toks.length) throw new Error('Empty expression')
   let pos = 0
+  let evaluating = true
+  const skipped: ExprValue = { kind: 'num', value: 0n }
+  function withEvaluation<T>(enabled: boolean, fn: () => T): T {
+    const previous = evaluating
+    evaluating = previous && enabled
+    try { return fn() } finally { evaluating = previous }
+  }
   const peek = () => toks[pos]
   const eat = (text?: string) => {
     const t = toks[pos]
@@ -229,10 +236,11 @@ function evalExpr(src: string, env: ParamEnv): ExprValue {
     const cond = parseLogOr()
     if (peek()?.kind === 'op' && peek()?.text === '?') {
       eat('?')
-      const tBranch = parseTernary()
+      const condition = evaluating && asBool(cond)
+      const tBranch = withEvaluation(condition, parseTernary)
       eat(':')
-      const fBranch = parseTernary()
-      return asBool(cond) ? tBranch : fBranch
+      const fBranch = withEvaluation(!condition, parseTernary)
+      return evaluating ? (condition ? tBranch : fBranch) : skipped
     }
     return cond
   }
@@ -241,8 +249,9 @@ function evalExpr(src: string, env: ParamEnv): ExprValue {
     let left = parseLogAnd()
     while (peek()?.kind === 'op' && peek()?.text === '||') {
       eat('||')
-      const right = parseLogAnd()
-      left = { kind: 'bool', value: asBool(left) || asBool(right) }
+      const truth = evaluating && asBool(left)
+      const right = withEvaluation(!truth, parseLogAnd)
+      left = evaluating ? { kind: 'bool', value: truth || asBool(right) } : skipped
     }
     return left
   }
@@ -251,8 +260,9 @@ function evalExpr(src: string, env: ParamEnv): ExprValue {
     let left = parseBitOr()
     while (peek()?.kind === 'op' && peek()?.text === '&&') {
       eat('&&')
-      const right = parseBitOr()
-      left = { kind: 'bool', value: asBool(left) && asBool(right) }
+      const truth = evaluating && asBool(left)
+      const right = withEvaluation(truth, parseBitOr)
+      left = evaluating ? { kind: 'bool', value: truth && asBool(right) } : skipped
     }
     return left
   }
@@ -262,6 +272,7 @@ function evalExpr(src: string, env: ParamEnv): ExprValue {
     while (peek()?.kind === 'op' && peek()?.text === '|') {
       eat('|')
       const right = parseBitXor()
+      if (!evaluating) { left = skipped; continue }
       left = { kind: 'num', value: asNum(left, src) | asNum(right, src) }
     }
     return left
@@ -272,6 +283,7 @@ function evalExpr(src: string, env: ParamEnv): ExprValue {
     while (peek()?.kind === 'op' && peek()?.text === '^') {
       eat('^')
       const right = parseBitAnd()
+      if (!evaluating) { left = skipped; continue }
       left = { kind: 'num', value: asNum(left, src) ^ asNum(right, src) }
     }
     return left
@@ -282,6 +294,7 @@ function evalExpr(src: string, env: ParamEnv): ExprValue {
     while (peek()?.kind === 'op' && peek()?.text === '&') {
       eat('&')
       const right = parseEq()
+      if (!evaluating) { left = skipped; continue }
       left = { kind: 'num', value: asNum(left, src) & asNum(right, src) }
     }
     return left
@@ -292,6 +305,7 @@ function evalExpr(src: string, env: ParamEnv): ExprValue {
     while (peek()?.kind === 'op' && (peek()?.text === '==' || peek()?.text === '!=')) {
       const op = eat().text
       const right = parseRel()
+      if (!evaluating) { left = skipped; continue }
       let eq: boolean
       if (left.kind === 'str' && right.kind === 'str') eq = left.value === right.value
       else eq = asNum(left, src) === asNum(right, src)
@@ -305,6 +319,7 @@ function evalExpr(src: string, env: ParamEnv): ExprValue {
     while (peek()?.kind === 'op' && ['<', '<=', '>', '>='].includes(peek()!.text)) {
       const op = eat().text
       const right = parseShift()
+      if (!evaluating) { left = skipped; continue }
       const a = asNum(left, src), b = asNum(right, src)
       left = {
         kind: 'bool',
@@ -319,6 +334,7 @@ function evalExpr(src: string, env: ParamEnv): ExprValue {
     while (peek()?.kind === 'op' && (peek()?.text === '<<' || peek()?.text === '>>')) {
       const op = eat().text
       const right = parseAdd()
+      if (!evaluating) { left = skipped; continue }
       const a = asNum(left, src), b = asNum(right, src)
       if (b < 0n || b > 256n) throw new Error(`Invalid shift amount in "${src}"`)
       left = { kind: 'num', value: op === '<<' ? a << b : a >> b }
@@ -331,6 +347,7 @@ function evalExpr(src: string, env: ParamEnv): ExprValue {
     while (peek()?.kind === 'op' && (peek()?.text === '+' || peek()?.text === '-')) {
       const op = eat().text
       const right = parseMul()
+      if (!evaluating) { left = skipped; continue }
       const a = asNum(left, src), b = asNum(right, src)
       left = { kind: 'num', value: op === '+' ? a + b : a - b }
     }
@@ -342,6 +359,7 @@ function evalExpr(src: string, env: ParamEnv): ExprValue {
     while (peek()?.kind === 'op' && ['*', '/', '%'].includes(peek()!.text)) {
       const op = eat().text
       const right = parsePow()
+      if (!evaluating) { left = skipped; continue }
       const a = asNum(left, src), b = asNum(right, src)
       if ((op === '/' || op === '%') && b === 0n) throw new Error(`Division by zero in "${src}"`)
       left = { kind: 'num', value: op === '*' ? a * b : op === '/' ? a / b : a % b }
@@ -354,6 +372,7 @@ function evalExpr(src: string, env: ParamEnv): ExprValue {
     if (peek()?.kind === 'op' && peek()?.text === '**') {
       eat('**')
       const exp = parsePow()
+      if (!evaluating) return skipped
       const a = asNum(base, src), b = asNum(exp, src)
       if (b < 0n || b > 256n) throw new Error(`Invalid exponent in "${src}"`)
       return { kind: 'num', value: a ** b }
@@ -366,6 +385,7 @@ function evalExpr(src: string, env: ParamEnv): ExprValue {
     if (t?.kind === 'op' && ['+', '-', '~', '!'].includes(t.text)) {
       eat()
       const val = parseUnary()
+      if (!evaluating) return skipped
       if (t.text === '!') return { kind: 'bool', value: !asBool(val) }
       const n = asNum(val, src)
       return { kind: 'num', value: t.text === '+' ? n : t.text === '-' ? -n : ~n }
@@ -398,12 +418,15 @@ function evalExpr(src: string, env: ParamEnv): ExprValue {
       if (t.text === 'false') return { kind: 'bool', value: false }
       if (t.text === '$clog2' && peek()?.kind === 'op' && peek()?.text === '(') {
         eat('(')
-        const arg = asNum(parseTernary(), src)
+        const argValue = parseTernary()
         eat(')')
+        if (!evaluating) return skipped
+        const arg = asNum(argValue, src)
         if (arg < 0n) throw new Error(`Invalid $clog2 argument in "${src}"`)
         if (arg <= 1n) return { kind: 'num', value: 0n }
         return { kind: 'num', value: BigInt((arg - 1n).toString(2).length) }
       }
+      if (!evaluating) return skipped
       if (env.has(t.text)) return env.get(t.text)!
       throw new Error(`Unknown identifier "${t.text}" in "${src}"`)
     }
@@ -1260,13 +1283,47 @@ function fromRdl(input: string): Register[] {
     incomingOverrides: ResolvedOverride[],
     out: Register[],
     countVisit: boolean,
-    depth: number
+    depth: number,
+    placeImplicit = false
   ): void {
     if (depth > MAX_DEPTH) throw new Error(`Maximum hierarchy nesting depth (${MAX_DEPTH}) exceeded`)
     const scope = buildScope(container, env, outerTypes)
     const defaults = computeChildDefaults(container, env, inheritedDefaults)
     const allOverrides = [...resolveOverrides(container.overrides, env), ...incomingOverrides]
 
+    let cursor = 0n
+    const place = (spec: ComponentInstSpec, block: Block, childEnv: ParamEnv, run: (placed: ComponentInstSpec) => void) => {
+      if (!placeImplicit) { run(spec); return }
+      const start = out.length
+      const placed = spec.offsetExpr === undefined ? { ...spec, offsetExpr: cursor.toString() } : spec
+      run(placed)
+      const members = out.slice(start)
+      let align = spec.alignExpr !== undefined ? evalBigInt(spec.alignExpr, env) : undefined
+      if (align === undefined && block.kind !== 'reg' && block.props.has('alignment')) align = evalBigInt(block.props.get('alignment')!, childEnv)
+      if (align === undefined) {
+        align = members.reduce((max, reg) => {
+          const size = BigInt(Math.max(1, Math.ceil((reg.width > 0 ? reg.width : 32) / 8)))
+          const natural = reg.width === 64 && reg.accesswidth === 32 ? 4n : size
+          return natural > max ? natural : max
+        }, 1n)
+      }
+      if (align <= 0n) throw new Error('Invalid component alignment')
+      const shift = spec.offsetExpr === undefined ? ((cursor + align - 1n) / align) * align - cursor : 0n
+      if (shift > 0n) for (const reg of members) {
+        const offset = reg.addressSpace === space ? literal(reg.offset) : undefined
+        if (offset !== undefined && offset >= 0n) reg.offset = '0x' + (offset + shift).toString(16)
+      }
+      let endOfMember = cursor
+      for (const reg of members) {
+        const offset = reg.addressSpace === space ? literal(reg.offset) : undefined
+        if (offset !== undefined && offset >= base) {
+          const end = offset - base + BigInt(Math.max(1, Math.ceil((reg.width > 0 ? reg.width : 32) / 8)))
+          if (end > endOfMember) endOfMember = end
+        }
+      }
+      if (block.kind !== 'reg' && members.length) endOfMember = ((endOfMember + align - 1n) / align) * align
+      if (endOfMember > cursor) cursor = endOfMember
+    }
     for (const entry of container.order) {
       if (entry.tag === 'block') {
         const child = container.children[entry.index]
@@ -1278,11 +1335,10 @@ function fromRdl(input: string): Register[] {
         const specs = parseComponentInstList(child.tail, child.kind)
         const childEnv = applyParamOverrides(child.params, '', env, env)
         for (const spec of specs) {
-          if (child.kind === 'reg') {
-            elaborateReg(child, childEnv, env, scope, path, base, space, defaults, spec, allOverrides, out, countVisit)
-          } else {
-            elaborateContainerInstance(child, childEnv, env, scope, path, base, space, defaults, spec, allOverrides, out, countVisit, depth + 1)
-          }
+          place(spec, child, childEnv, placed => {
+            if (child.kind === 'reg') elaborateReg(child, childEnv, env, scope, path, base, space, defaults, placed, allOverrides, out, countVisit)
+            else elaborateContainerInstance(child, childEnv, env, scope, path, base, space, defaults, placed, allOverrides, out, countVisit, depth + 1, placeImplicit)
+          })
         }
       } else {
         const inst = container.insts[entry.index]
@@ -1294,11 +1350,10 @@ function fromRdl(input: string): Register[] {
         const childEnv = applyParamOverrides(def.block.params, inst.paramOverrides, def.defEnv, env)
         const specs = parseComponentInstList(inst.tail, def.block.kind)
         for (const spec of specs) {
-          if (def.block.kind === 'reg') {
-            elaborateReg(def.block, childEnv, env, def.defTypes, path, base, space, defaults, spec, allOverrides, out, countVisit)
-          } else {
-            elaborateContainerInstance(def.block, childEnv, env, def.defTypes, path, base, space, defaults, spec, allOverrides, out, countVisit, depth + 1)
-          }
+          place(spec, def.block, childEnv, placed => {
+            if (def.block.kind === 'reg') elaborateReg(def.block, childEnv, env, def.defTypes, path, base, space, defaults, placed, allOverrides, out, countVisit)
+            else elaborateContainerInstance(def.block, childEnv, env, def.defTypes, path, base, space, defaults, placed, allOverrides, out, countVisit, depth + 1, placeImplicit)
+          })
         }
       }
     }
@@ -1317,7 +1372,8 @@ function fromRdl(input: string): Register[] {
     incomingOverrides: ResolvedOverride[],
     out: Register[],
     countVisit: boolean,
-    depth: number
+    depth: number,
+    placeImplicit = false
   ): void {
     if (depth > MAX_DEPTH) throw new Error(`Maximum hierarchy nesting depth (${MAX_DEPTH}) exceeded`)
     const dims = evaluateDims(spec.dimExprs, callEnv, `${path}${spec.name}`)
@@ -1339,20 +1395,23 @@ function fromRdl(input: string): Register[] {
       const { direct, nested } = matchOverrides(incomingOverrides, spec.name, tuples[0].tuple)
       const isPresent = effectiveProp(block.props, direct, 'ispresent', env)
       if (!(isPresent && evalBoolProp(isPresent.raw, isPresent.env) === false)) {
-        elaborateContainerBody(block, env, types, '', 0n, '__span__', defaults, nested, sample, false, depth + 1)
+        elaborateContainerBody(block, env, types, '', 0n, '__span__', defaults, nested, sample, false, depth + 1, true)
       }
       let maxEnd = 0n
+      let naturalAlign = 1n
       for (const r of sample) {
         if (r.offset === 'auto' || r.addressSpace !== '__span__') continue
         const rOff = literal(r.offset)
         if (rOff !== undefined && rOff >= 0n) {
           const rSize = BigInt(Math.max(1, Math.ceil((Number.isInteger(r.width) && r.width > 0 ? r.width : 32) / 8)))
           if (rOff + rSize > maxEnd) maxEnd = rOff + rSize
+          const rAlign = r.width === 64 && r.accesswidth === 32 ? 4n : rSize
+          if (rAlign > naturalAlign) naturalAlign = rAlign
         }
       }
       const alignProp = block.props.get('alignment')
       const blockAlign = alignProp !== undefined ? evalBigInt(alignProp, env) : defaults.alignment
-      const align = explicitAlign ?? blockAlign
+      const align = explicitAlign ?? blockAlign ?? naturalAlign
       if (align !== undefined && align > 0n && maxEnd > 0n) {
         maxEnd = ((maxEnd + align - 1n) / align) * align
       }
@@ -1377,7 +1436,7 @@ function fromRdl(input: string): Register[] {
         childBase = 0n
         childSpace = prefix
       }
-      elaborateContainerBody(block, env, types, prefix, childBase, childSpace, defaults, nested, out, countVisit, depth + 1)
+      elaborateContainerBody(block, env, types, prefix, childBase, childSpace, defaults, nested, out, countVisit, depth + 1, placeImplicit || dims.length > 0)
     }
   }
 
